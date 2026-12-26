@@ -79,51 +79,49 @@ RepoPilot does not auto-merge, auto-deploy, or treat model output as executable 
 
 ## Quick start
 
-### Prerequisites
+### First launch on Windows
 
-Install:
+Install Git, Python 3.11 or newer and Node.js 22.12 or newer with npm. The browser workflow needs neither Rust nor Docker. Docker Desktop and a prepared test image are required for isolated test execution. Desktop packaging has separate build prerequisites below.
 
-- Python 3.11+;
-- Node.js 22.12+;
-- Git;
-- Rust and Microsoft C++ tools for desktop packaging;
-- Docker Desktop for sandbox tests; and
-- Ollama or an OpenAI-compatible provider for real model responses.
+From PowerShell run the following once. Skip cloning if the repository is already on disk.
 
-The mock provider works without a model runtime or account.
-
-### Start the application
-
-From the repository root, double-click:
-
-```text
-launch.bat
-```
-
-Or run:
-
-```powershell
+~~~powershell
+git clone https://github.com/mohd98zaid/RepoPilot---AI-Developer-OS.git
+cd RepoPilot---AI-Developer-OS
+py -3 --version
+node --version
+git --version
+.\launch.bat --smoke
 .\launch.bat
-```
+~~~
 
-The launcher creates `.venv`, installs pinned Python dependencies, installs frontend dependencies, builds the React UI, starts the loopback API on an available port, waits for readiness, generates a session token, and opens the authenticated browser UI.
+The smoke command exits after testing health and authenticated repository access. The second command keeps the server running. Use the browser tab that opens automatically and leave the console open. Press Ctrl+C to stop it. On Linux or macOS use python3 scripts/launch.py with the same optional --smoke flag.
 
-The actual URL and port are printed at startup. The UI and API use the same server at runtime; Vite is not required after the build.
+The launcher creates .venv, installs locked Python dependencies and the local package, installs missing web dependencies, builds the UI and selects a free loopback port. It opens a private URL carrying a fresh token in its fragment. The UI moves that token to session storage and removes the fragment. The printed base URL alone cannot establish a new session. Never share the private URL.
 
-### Startup smoke check
+### First successful run
 
-```powershell
-.\.venv\Scripts\python.exe scripts\launch.py --smoke
-```
+Start in mock mode. Register a small local Git repository with at least one commit, index it, search for an existing function and inspect the path and lines returned. Run Explain and check the evidence. A deterministic summary demonstrates retrieval only. Configure a model separately for generated analysis.
 
-This starts the API, verifies health and authenticated repository access, and exits without opening a browser.
+### Troubleshooting
+
+| Symptom | Diagnosis and recovery |
+|---|---|
+| Session expired or HTTP 401 | A new process generates a new token. Close stale tabs and use the launcher-opened tab. For hot reload use the authenticated development flow below. |
+| HTTP 403 | Check the UI origin and remote inference consent. For Vite keep the exact loopback host and port 5173. |
+| Mock summaries despite an NVIDIA key | The copied example explicitly selects mock and a local URL. Replace both settings and restart. Inspect /api/settings in the authenticated tab. |
+| Model appears configured but generation fails | Verify endpoint, enabled model ID and key separately. A model listing does not test chat generation or structured JSON. Inspect the task error before retrying. |
+| Build fails after updating Git | In web run **npm.cmd ci** followed by **npm.cmd run build**. The launcher skips installation if node_modules already exists. |
+| Server exits before readiness | Run the smoke command from the root, inspect the first Python exception and check write access to data. Check the interpreter in .venv if Python changed. |
+| Empty evidence | Check the repository root, current commit, ignore rules, supported extensions and index status. Reindex after edits. |
+| Sandbox unavailable | Start Docker Desktop and build the named image in Testing and evaluation. Keep sandbox execution disabled until the prerequisites work. |
 
 ## Configuration
 
 Copy the example once:
 
 ```powershell
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Never commit `.env` or real credentials.
@@ -163,26 +161,21 @@ REPOPILOT_MODEL_BASE_URL=http://127.0.0.1:11434
 REPOPILOT_PRIMARY_MODEL=<installed-model-name>
 ```
 
-### NVIDIA NIM/OpenAI-compatible example
+### NVIDIA hosted inference
 
-```dotenv
+Edit the existing entries in the root .env. Use one entry per setting. Replace the model example with an ID available to your account in the [NVIDIA catalog](https://build.nvidia.com/). Supply the API key privately on the backend. Leave fallback blank while diagnosing.
+
+~~~dotenv
 REPOPILOT_MODEL_PROVIDER=openai_compatible
 REPOPILOT_MODEL_BASE_URL=https://integrate.api.nvidia.com/v1
-REPOPILOT_MODEL_API_KEY=<set privately>
-REPOPILOT_PRIMARY_MODEL=openai/gpt-oss-20b
-REPOPILOT_FALLBACK_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
-```
+REPOPILOT_MODEL_API_KEY=
+REPOPILOT_PRIMARY_MODEL=nvidia/nemotron-3-nano-30b-a3b
+REPOPILOT_FALLBACK_MODEL=
+~~~
 
-NVIDIA aliases are also accepted:
+The client appends /chat/completions. Do not append it to the base URL. The [configuration loader](apps/api/repopilot_api/config.py) reads .env from the working directory. Existing process variables can override it. Nonempty REPOPILOT settings take precedence over NVIDIA_API_KEY, NVIDIA_BASE_URL, NVIDIA_PRIMARY_MODEL and NVIDIA_FALLBACK_MODEL. Adding only an alias key to the sample leaves the provider set to mock.
 
-```dotenv
-NVIDIA_API_KEY=<set privately>
-NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
-NVIDIA_PRIMARY_MODEL=openai/gpt-oss-20b
-NVIDIA_FALLBACK_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
-```
-
-No key is embedded in the application or web bundle. Rotate any credential exposed in chat or logs.
+Restart the launcher. Check /api/settings on the same authenticated origin and use /api/model/health to probe the provider. Test a small task with non-sensitive evidence and explicit remote consent. Remote requests can include repository excerpts. Keep keys out of Vite, screenshots and Git. Fallback and output repair can add calls. For a shared 40 RPM allowance, avoid simultaneous bulk tasks and count retries.
 
 ### Sandbox settings
 
@@ -254,22 +247,15 @@ The explorer displays indexed files, source content, languages, file counts, imp
 
 ## Architecture
 
-```text
-React/Vite or Tauri UI
-          │ loopback API + session token
-          ▼
-FastAPI application ───── Model gateway
-          │              mock · Ollama · NIM
-          ▼
-SQLite / FTS5 / checkpoints
-          │
-Indexer · Tree-sitter · retrieval · read-only tools
-          │
-LangGraph: validate → plan → retrieve → analyze → verify
-          │
-Detached Git worktree → diff hash → approval
-          │
-Docker sandbox: no network · no secrets · bounded resources
+```mermaid
+flowchart TD
+  UI["Web or desktop client"] --> API["FastAPI session checks"]
+  API --> Tasks["LangGraph workflow"]
+  Tasks --> Retrieval["Tree-sitter and SQLite FTS5"]
+  Tasks --> Model["Mock, Ollama or hosted inference"]
+  Tasks --> Worktree["Isolated Git worktree"]
+  Worktree --> Sandbox["Docker tests"]
+  Worktree --> Review["Review diff and approve"]
 ```
 
 Design rules:
@@ -396,12 +382,12 @@ Protected endpoints require `X-RepoPilot-Token` on the initial browser requests.
 | `POST` | `/tasks/{id}/approval` | Reject/apply matching diff |
 | `GET` | `/tasks/{id}/report` | Markdown report |
 
-Example:
+For a manual API check, use the token created in the Development section in that same PowerShell process.
 
-```powershell
-$headers = @{ "X-RepoPilot-Token" = "session-token" }
-Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:54126/repositories" -Headers $headers
-```
+~~~powershell
+$headers = @{ "X-RepoPilot-Token" = $env:REPOPILOT_SESSION_TOKEN }
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/repositories" -Headers $headers
+~~~
 
 ## Security
 
@@ -411,28 +397,29 @@ Residual risks remain: repositories can contain hostile scripts or dependencies;
 
 ## Development
 
-```powershell
-py -3.14 -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.lock
-python -m pip install -e ".[dev]"
-cd web
-npm ci
-npm run build
-```
+For hot reload, start in the repository root. Use one PowerShell session to generate the token and start both services. This avoids publishing a fixed token in source control. Stop any previous instance on ports 8000 and 5173 first.
 
-Run the API directly from the repository root:
+~~~powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+Push-Location web
+npm.cmd ci
+npm.cmd run build
+Pop-Location
+$env:REPOPILOT_SESSION_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+$server = Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList "-m uvicorn repopilot_api.main:app --host 127.0.0.1 --port 8000" -PassThru
+$ui = Start-Process -FilePath "npm.cmd" -WorkingDirectory "web" -ArgumentList "run dev -- --host 127.0.0.1 --port 5173 --strictPort" -PassThru
+~~~
 
-```powershell
-.venv\Scripts\python.exe -m uvicorn repopilot_api.main:app --app-dir apps/api --host 127.0.0.1 --port 8000
-```
+Wait for both consoles to report readiness, then run these commands in the original terminal.
 
-Run Vite hot reload:
+~~~powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+Start-Process "http://127.0.0.1:5173/#token=$env:REPOPILOT_SESSION_TOKEN"
+~~~
 
-```powershell
-cd web
-npm run dev -- --host 127.0.0.1
-```
+Vite proxies /api to port 8000. Confirm both consoles started successfully before opening the authenticated URL. Stop both processes with Ctrl+C in their consoles and remove the temporary setting with **Remove-Item Env:REPOPILOT_SESSION_TOKEN**. Use the launcher for ordinary sessions.
 
 Lint and format:
 
@@ -453,7 +440,7 @@ pre-commit install
 Backend and security tests:
 
 ```powershell
-.venv\Scripts\python.exe -m pytest -q -m "not browser"
+.venv\Scripts\python.exe -m pytest -q -m "not browser and not docker"
 ```
 
 These cover registration, indexing, retrieval, Tree-sitter relationships, checkpoints, path policy, redaction, stale evidence, cancellation, approval replay, model protocols, semantic cache behavior, and evaluation metrics.
